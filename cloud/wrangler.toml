@@ -1,0 +1,18 @@
+name = "timesprout"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+# Custom subdomain on ciyuanllm.net (Cloudflare automatically provisions DNS + SSL certificate)
+routes = [
+  { pattern = "sprout.ciyuanllm.net", custom_domain = true }
+]
+
+[vars]
+# Microsoft Entra / Personal Microsoft Account (MSA) SPA Client ID
+# Set via wrangler.toml or `npx wrangler secret put MSA_CLIENT_ID`
+MSA_TENANT = "common"
+
+# KV Namespace binding (scripts/deploy-cloudflare.ps1 automatically creates & binds GUARD_KV if needed)
+# [[kv_namespaces]]
+# binding = "GUARD_KV"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"

@@ -1,0 +1,22 @@
+# .NET build artifacts
+bin/
+obj/
+out/
+publish/
+artifacts/
+*.user
+*.suo
+.vs/
+
+# Node / Cloudflare Worker
+node_modules/
+.wrangler/
+.dev.vars
+dist/
+
+# Local runtime state / secrets
+*.pfx
+*.key
+*.dat
+agent.local.json
+config.local.json

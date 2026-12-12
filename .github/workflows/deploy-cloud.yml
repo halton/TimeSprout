@@ -1,0 +1,49 @@
+name: Deploy Cloud Web Console (Cloudflare Worker)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloud/**"
+      - ".github/workflows/deploy-cloud.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy-worker:
+    runs-on: ubuntu-latest
+    if: ${{ vars.ENABLE_CF_AUTO_DEPLOY != 'false' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Cloudflare API Token
+        id: check_cf
+        run: |
+          if [ -z "${{ secrets.CLOUDFLARE_API_TOKEN }}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::CLOUDFLARE_API_TOKEN secret is not configured yet; skipping automatic Cloudflare Worker deploy."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.check_cf.outputs.skip == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install & Test Cloud Worker
+        if: steps.check_cf.outputs.skip == 'false'
+        working-directory: cloud
+        run: |
+          npm ci
+          npm test
+
+      - name: Deploy to Cloudflare Workers (sprout.ciyuanllm.net)
+        if: steps.check_cf.outputs.skip == 'false'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloud
