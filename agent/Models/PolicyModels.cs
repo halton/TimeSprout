@@ -7,7 +7,7 @@ public sealed class AgentSettings
     public string DeviceId { get; set; } = Environment.MachineName.ToLowerInvariant();
     public string CloudServerUrl { get; set; } = "";
     public string CloudApiToken { get; set; } = "";
-    public int SyncIntervalSeconds { get; set; } = 8;
+    public int SyncIntervalSeconds { get; set; } = 5;
     public bool LocalWebEnabled { get; set; } = true;
     public bool LocalWebAllowLan { get; set; } = false;
     public int LocalWebPort { get; set; } = 8765;
@@ -28,6 +28,7 @@ public sealed class AppRule
 {
     public string AppName { get; set; } = "";
     public string ProcessName { get; set; } = "";
+    public bool IsGui { get; set; } = true;
     public bool Enabled { get; set; }
     public string WeekdaySchedule { get; set; } = "18:00-20:30";
     public string WeekendSchedule { get; set; } = "09:00-20:30";
@@ -55,6 +56,7 @@ public sealed class DiscoveredAppInfo
 {
     public string Name { get; set; } = "";
     public string Exe { get; set; } = "";
+    public bool IsGui { get; set; } = true;
 }
 
 public sealed class RunningAppInfo
@@ -62,6 +64,7 @@ public sealed class RunningAppInfo
     public int Pid { get; set; }
     public string Exe { get; set; } = "";
     public string Title { get; set; } = "";
+    public bool IsGui { get; set; } = true;
     public string UserSid { get; set; } = "";
     public string UserName { get; set; } = "";
 }
@@ -98,4 +101,18 @@ public sealed class AgentSyncResponse
     public bool PolicyUpdated { get; set; }
     public PolicyConfig? Policy { get; set; }
     public List<RemoteCommand> Commands { get; set; } = new();
+}
+
+public sealed class ScreenshotPayload
+{
+    public bool Ok { get; set; }
+    public string DeviceId { get; set; } = "";
+    public string CapturedAtUtc { get; set; } = "";
+    public string LocalTime { get; set; } = "";
+    public string UserSid { get; set; } = "";
+    public string UserName { get; set; } = "";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public string StatusMessage { get; set; } = "";
+    public string ImageDataUrl { get; set; } = "";
 }

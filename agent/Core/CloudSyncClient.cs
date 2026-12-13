@@ -97,7 +97,36 @@ public sealed class CloudSyncClient : IDisposable
 
             if (syncResp.Commands is { Count: > 0 })
             {
-                enforcer.ExecuteRemoteCommands(syncResp.Commands, _pendingAckCommandIds);
+                var sidToName = accounts.ToDictionary(
+                    u => u.Sid,
+                    u => string.IsNullOrWhiteSpace(u.FullName) ? u.Name : $"{u.Name} ({u.FullName})",
+                    StringComparer.OrdinalIgnoreCase);
+
+                var otherCommands = new List<RemoteCommand>();
+                foreach (var cmd in syncResp.Commands)
+                {
+                    if (string.Equals(cmd.Type, "capture_screenshot", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var shot = ScreenCapturer.CaptureMonitoredSessionSnapshot(
+                            reqBody.DeviceId,
+                            StateStore.LoadPolicy(),
+                            sidToName);
+                        await UploadScreenshotAsync(settings, shot, ct);
+                        if (!string.IsNullOrWhiteSpace(cmd.Id))
+                        {
+                            _pendingAckCommandIds.Add(cmd.Id);
+                        }
+                    }
+                    else
+                    {
+                        otherCommands.Add(cmd);
+                    }
+                }
+
+                if (otherCommands.Count > 0)
+                {
+                    enforcer.ExecuteRemoteCommands(otherCommands, _pendingAckCommandIds);
+                }
             }
 
             LastSyncStatus = $"已同步 ({DateTime.Now:HH:mm:ss})";
@@ -105,6 +134,22 @@ public sealed class CloudSyncClient : IDisposable
         catch (Exception ex)
         {
             LastSyncStatus = $"云端离线，使用本地缓存规则 ({ex.GetType().Name})";
+        }
+    }
+
+    private async Task UploadScreenshotAsync(AgentSettings settings, ScreenshotPayload shot, CancellationToken ct)
+    {
+        try
+        {
+            string shotEndpoint = settings.CloudServerUrl.TrimEnd('/') + "/api/agent/screenshot";
+            using var req = new HttpRequestMessage(HttpMethod.Post, shotEndpoint);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.CloudApiToken.Trim());
+            req.Content = new StringContent(JsonSerializer.Serialize(shot, StateStore.JsonOptions), Encoding.UTF8, "application/json");
+            using var _ = await _http.SendAsync(req, ct);
+        }
+        catch (Exception ex)
+        {
+            StateStore.AppendLog($"上传远程截屏失败: {ex.Message}");
         }
     }
 

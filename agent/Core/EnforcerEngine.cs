@@ -60,13 +60,20 @@ public sealed class EnforcerEngine
 
                     string userName = sidToUserName is not null && sidToUserName.TryGetValue(ownerSid, out var un) ? un : ownerSid;
                     string title = "";
-                    try { title = proc.MainWindowTitle ?? ""; } catch { }
+                    bool hasWindow = false;
+                    try
+                    {
+                        title = proc.MainWindowTitle ?? "";
+                        hasWindow = proc.MainWindowHandle != IntPtr.Zero && !string.IsNullOrWhiteSpace(title);
+                    }
+                    catch { }
 
                     runningManagedApps.Add(new RunningAppInfo
                     {
                         Pid = proc.Id,
                         Exe = exeName,
                         Title = title,
+                        IsGui = hasWindow,
                         UserSid = ownerSid,
                         UserName = userName
                     });

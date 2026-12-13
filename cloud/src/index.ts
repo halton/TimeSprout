@@ -10,6 +10,7 @@ import { renderWebConsoleHtml } from "./ui";
 export interface AppRule {
   appName: string;
   processName: string;
+  isGui?: boolean;
   enabled: boolean;
   weekdaySchedule: string;
   weekendSchedule: string;
@@ -252,6 +253,45 @@ export default {
       });
     }
 
+    // 3b. Windows Agent Screenshot Upload (POST /api/agent/screenshot) — ephemeral 10-min TTL
+    if (path === "/api/agent/screenshot" && method === "POST") {
+      if (!env.AGENT_API_TOKEN) {
+        return jsonResp(500, { ok: false, error: "AGENT_API_TOKEN not configured" });
+      }
+      const authHeader = req.headers.get("Authorization") || "";
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!timingSafeStringEqual(token, env.AGENT_API_TOKEN.trim())) {
+        return jsonResp(401, { ok: false, error: "Invalid agent token" });
+      }
+
+      const shot = (await req.json()) as {
+        ok?: boolean;
+        deviceId?: string;
+        capturedAtUtc?: string;
+        localTime?: string;
+        userSid?: string;
+        userName?: string;
+        width?: number;
+        height?: number;
+        statusMessage?: string;
+        imageDataUrl?: string;
+      };
+      const deviceId = sanitizeDeviceId(shot.deviceId);
+      const stored = {
+        ok: Boolean(shot.ok),
+        deviceId,
+        capturedAtUtc: shot.capturedAtUtc || new Date().toISOString(),
+        localTime: shot.localTime || "",
+        userName: shot.userName || "",
+        width: Number(shot.width || 0),
+        height: Number(shot.height || 0),
+        statusMessage: shot.statusMessage || "",
+        imageDataUrl: shot.ok ? (shot.imageDataUrl || "") : ""
+      };
+      await env.GUARD_KV.put(`screenshot:${deviceId}`, JSON.stringify(stored), { expirationTtl: 600 });
+      return jsonResp(200, { ok: true });
+    }
+
     // 4. MSA-Authenticated Admin API (/api/admin/*)
     if (path.startsWith("/api/admin/")) {
       const admin = await getAuthenticatedAdmin(req, env);
@@ -354,6 +394,29 @@ export default {
         });
         await env.GUARD_KV.put(`commands:${deviceId}`, JSON.stringify(cmds.slice(-30)));
         return jsonResp(200, { ok: true });
+      }
+
+      if (path === "/api/admin/request-screenshot" && method === "POST") {
+        const rawCmds = await env.GUARD_KV.get(`commands:${deviceId}`);
+        let cmds: RemoteCommand[] = rawCmds ? JSON.parse(rawCmds) : [];
+        cmds = cmds.filter((c) => c.type !== "capture_screenshot");
+        const requestedAtUtc = new Date().toISOString();
+        cmds.push({
+          id: `cmd_shot_${Date.now()}`,
+          type: "capture_screenshot",
+          payload: {},
+          createdAt: requestedAtUtc
+        });
+        await env.GUARD_KV.put(`commands:${deviceId}`, JSON.stringify(cmds.slice(-30)));
+        return jsonResp(200, { ok: true, requestedAtUtc });
+      }
+
+      if (path === "/api/admin/screenshot" && method === "GET") {
+        const rawShot = await env.GUARD_KV.get(`screenshot:${deviceId}`);
+        return jsonResp(200, {
+          ok: true,
+          screenshot: rawShot ? JSON.parse(rawShot) : null
+        });
       }
     }
 

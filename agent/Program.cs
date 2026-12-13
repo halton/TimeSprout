@@ -58,6 +58,12 @@ public static class Program
             return 0;
         }
 
+        string? captureTarget = GetOptionValue(argList, "--capture-helper");
+        if (!string.IsNullOrWhiteSpace(captureTarget))
+        {
+            return ScreenCapturer.CaptureInteractiveDesktopToFile(captureTarget);
+        }
+
         if (argList.Contains("--service", StringComparer.OrdinalIgnoreCase))
         {
             NativeServiceHost.Run(RunDaemonAsync);
@@ -70,17 +76,18 @@ public static class Program
             return 0;
         }
 
-        // Default interactive mode: launch WPF Manager UI (auto-elevating to Administrator)
-        if (!EnsureElevatedOrRelaunch(args)) return 0;
-        LaunchDesktopGui();
+        // Default interactive mode without arguments: launch native WebView2 Desktop Shell
+        LaunchWebViewDesktopApp();
         return 0;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void LaunchDesktopGui()
+    private static void LaunchWebViewDesktopApp()
     {
-        var app = new System.Windows.Application();
-        app.Run(new TimeSprout.UI.MainWindow());
+        System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
+        System.Windows.Forms.Application.EnableVisualStyles();
+        System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+        System.Windows.Forms.Application.Run(new TimeSprout.UI.WebViewShellForm());
     }
 
     private static async Task RunDaemonAsync(CancellationToken ct = default)

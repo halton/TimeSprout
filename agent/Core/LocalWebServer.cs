@@ -111,11 +111,13 @@ public sealed class LocalWebServer : IDisposable
                     if (path == "/api/state" && method == "GET")
                     {
                         string today = DateTime.Now.ToString("yyyy-MM-dd");
+                        var agentSettings = StateStore.LoadAgentSettings();
                         await WriteJsonAsync(stream, 200, new
                         {
                             ok = true,
                             hostname = Environment.MachineName,
                             localTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                            cloudServerUrl = agentSettings.CloudServerUrl,
                             policy = StateStore.LoadPolicy(),
                             accounts = WindowsAccountManager.GetInteractiveLocalUsers(),
                             discoveredApps = AppDiscovery.ScanInstalledApps(),
@@ -189,6 +191,42 @@ public sealed class LocalWebServer : IDisposable
                         bool makeStd = !body.TryGetValue("makeStandardUser", out var mStr) || !bool.TryParse(mStr, out bool b) || b;
                         var res = WindowsAccountManager.SetAccountStandardOrAdmin(sid, makeStd);
                         await WriteJsonAsync(stream, res.Success ? 200 : 400, new { ok = res.Success, message = res.Message });
+                        return;
+                    }
+
+                    if (path == "/api/screenshot" && method == "POST")
+                    {
+                        var settings = StateStore.LoadAgentSettings();
+                        var sidMap = WindowsAccountManager.GetInteractiveLocalUsers()
+                            .ToDictionary(u => u.Sid, u => string.IsNullOrWhiteSpace(u.FullName) ? u.Name : $"{u.Name} ({u.FullName})", StringComparer.OrdinalIgnoreCase);
+                        var shot = ScreenCapturer.CaptureMonitoredSessionSnapshot(settings.DeviceId, StateStore.LoadPolicy(), sidMap);
+                        await WriteJsonAsync(stream, 200, shot);
+                        return;
+                    }
+
+                    if (path == "/api/settings" && method == "POST")
+                    {
+                        var body = DeserializeBody<Dictionary<string, string>>(req.Value.Body);
+                        if (body is null)
+                        {
+                            await WriteJsonAsync(stream, 400, new { ok = false, error = "无效的参数" });
+                            return;
+                        }
+                        var s = StateStore.LoadAgentSettings();
+                        if (body.TryGetValue("cloudServerUrl", out var url) && !string.IsNullOrWhiteSpace(url))
+                        {
+                            s.CloudServerUrl = url.Trim();
+                        }
+                        if (body.TryGetValue("cloudApiToken", out var tok) && !string.IsNullOrWhiteSpace(tok))
+                        {
+                            s.CloudApiToken = tok.Trim();
+                        }
+                        if (body.TryGetValue("newPin", out var pin) && !string.IsNullOrWhiteSpace(pin))
+                        {
+                            StateStore.SetPin(s, pin.Trim());
+                        }
+                        StateStore.SaveAgentSettings(s);
+                        await WriteJsonAsync(stream, 200, new { ok = true, message = "本机设置已更新保存" });
                         return;
                     }
                 }
@@ -382,21 +420,50 @@ th,td{padding:8px;border-bottom:1px solid #e5e7eb;text-align:left}
       </div>
     </div>
     <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div>
+          <h4 style="margin:0">📸 受监管账号桌面查看</h4>
+          <small style="color:#6b7280">仅当受监管账户处于活跃桌面时允许截屏，保护其他家庭成员隐私</small>
+        </div>
+        <button class="sec" onclick="captureScreen()">📸 立即截屏查看</button>
+      </div>
+      <div id="shotBox" style="margin-top:10px;display:none">
+        <p id="shotMsg" style="font-size:13px;margin:4px 0"></p>
+        <img id="shotImg" style="max-width:100%;border-radius:8px;border:1px solid #e5e7eb;display:none"/>
+      </div>
+    </div>
+    <div class="card">
       <h4 id="accTitle" style="margin:0 0 10px 0">1. 勾选需要守护的 Windows 登录账户</h4>
       <div id="accountsList"></div>
     </div>
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-        <h4 style="margin:0">2. 应用可用时段与每日配额</h4>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <h4 style="margin:0">2. 应用可用时段与每日配额</h4>
+          <select id="guiFilter" onchange="onFilterModeChange()">
+            <option value="gui" selected>🖥️ 仅显示带 GUI 应用 (默认)</option>
+            <option value="nogui">⌨️ 仅显示不带 GUI 应用</option>
+            <option value="all">全部应用</option>
+          </select>
+        </div>
         <div>
           <select id="selDiscovered"><option value="">-- 选择本机已安装应用添加 --</option></select>
           <button class="sec" onclick="addSelectedApp()">+ 添加应用</button>
         </div>
       </div>
       <table>
-        <thead><tr><th>启用</th><th>应用</th><th>进程(.exe)</th><th>周一至周五时段</th><th>周六至周日时段</th><th>每日限额(分)</th><th>操作</th></tr></thead>
+        <thead><tr><th>启用</th><th>应用</th><th>类型</th><th>进程(.exe)</th><th>周一至周五时段</th><th>周六至周日时段</th><th>每日限额(分)</th><th>操作</th></tr></thead>
         <tbody id="rulesBody"></tbody>
       </table>
+    </div>
+    <div class="card">
+      <h4 style="margin:0 0 10px 0">⚙️ 本机 PIN 与云端配对设置</h4>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <input id="setUrl" type="text" placeholder="云端地址 (如 https://sprout.ciyuanllm.net)" style="width:270px"/>
+        <input id="setToken" type="password" placeholder="新设备同步 Token (留空不改)" style="width:200px"/>
+        <input id="setPin" type="password" placeholder="修改本机 PIN (留空不改)" style="width:170px"/>
+        <button class="sec" onclick="saveSettings()">更新本机设置</button>
+      </div>
     </div>
   </div>
 </div>
@@ -433,8 +500,25 @@ async function loadState(){
   }).join('') || '<p style="color:#dc2626">未检测到本地用户</p>';
   updateAccHeader();
 
+  document.getElementById('setUrl').value=state.cloudServerUrl||'';
+  populateDiscoveredDropdown();
+  renderRules();
+}
+function isRuleGui(r){
+  if(typeof r.isGui==='boolean'){
+    const found=(state.discoveredApps||[]).find(a=>a.exe.toLowerCase()===(r.processName||'').toLowerCase());
+    return found ? (found.isGui!==false) : r.isGui;
+  }
+  return true;
+}
+function populateDiscoveredDropdown(){
+  const mode=document.getElementById('guiFilter').value;
   const sel=document.getElementById('selDiscovered');
-  sel.innerHTML='<option value="">-- 选择本机已安装应用添加 --</option>'+(state.discoveredApps||[]).map((a,i)=>`<option value="${i}">${esc(a.name)} (${esc(a.exe)})</option>`).join('');
+  const items=(state.discoveredApps||[]).map((a,i)=>({a,i})).filter(({a})=>mode==='all' || (mode==='gui' ? a.isGui!==false : a.isGui===false));
+  sel.innerHTML=`<option value="">-- 选择已安装应用 (${items.length} 款) --</option>`+items.map(({a,i})=>`<option value="${i}">${a.isGui!==false?'🖥️':'⌨️'} ${esc(a.name)} (${esc(a.exe)})</option>`).join('');
+}
+function onFilterModeChange(){
+  populateDiscoveredDropdown();
   renderRules();
 }
 function onAccToggle(idx,checked){
@@ -457,21 +541,29 @@ function addSelectedApp(){
   if(idx==='')return;
   const app=state.discoveredApps[parseInt(idx)];
   if(!state.policy.rules.find(r=>r.processName.toLowerCase()===app.exe.toLowerCase())){
-    state.policy.rules.unshift({appName:app.name,processName:app.exe,enabled:true,weekdaySchedule:'18:00-20:30',weekendSchedule:'09:30-11:30, 15:00-20:30',dailyLimitMinutes:0});
+    state.policy.rules.unshift({appName:app.name,processName:app.exe,isGui:app.isGui!==false,enabled:true,weekdaySchedule:'18:00-20:30',weekendSchedule:'09:30-11:30, 15:00-20:30',dailyLimitMinutes:0});
     renderRules();
   }
 }
 function renderRules(){
+  const mode=document.getElementById('guiFilter').value;
   const tb=document.getElementById('rulesBody');
-  tb.innerHTML=(state.policy.rules||[]).map((r,i)=>`<tr>
+  tb.innerHTML=(state.policy.rules||[]).map((r,i)=>({r,i})).filter(({r})=>{
+    const g=isRuleGui(r);
+    return mode==='all' || (mode==='gui' ? g : !g);
+  }).map(({r,i})=>{
+    const g=isRuleGui(r);
+    return `<tr>
     <td><input type="checkbox" ${r.enabled?'checked':''} onchange="state.policy.rules[${i}].enabled=this.checked"/></td>
-    <td><input type="text" value="${esc(r.appName)}" onchange="state.policy.rules[${i}].appName=this.value" style="width:115px"/></td>
-    <td><input type="text" value="${esc(r.processName)}" onchange="state.policy.rules[${i}].processName=this.value" style="width:125px"/></td>
-    <td><input type="text" value="${esc(r.weekdaySchedule)}" onchange="state.policy.rules[${i}].weekdaySchedule=this.value" style="width:135px"/></td>
-    <td><input type="text" value="${esc(r.weekendSchedule)}" onchange="state.policy.rules[${i}].weekendSchedule=this.value" style="width:155px"/></td>
-    <td><input type="number" value="${r.dailyLimitMinutes||0}" onchange="state.policy.rules[${i}].dailyLimitMinutes=parseInt(this.value||'0')" style="width:70px"/></td>
+    <td><input type="text" value="${esc(r.appName)}" onchange="state.policy.rules[${i}].appName=this.value" style="width:110px"/></td>
+    <td><span class="badge ${g?'b-ok':'b-warn'}" style="margin:0">${g?'GUI':'无GUI'}</span></td>
+    <td><input type="text" value="${esc(r.processName)}" onchange="state.policy.rules[${i}].processName=this.value" style="width:120px"/></td>
+    <td><input type="text" value="${esc(r.weekdaySchedule)}" onchange="state.policy.rules[${i}].weekdaySchedule=this.value" style="width:130px"/></td>
+    <td><input type="text" value="${esc(r.weekendSchedule)}" onchange="state.policy.rules[${i}].weekendSchedule=this.value" style="width:150px"/></td>
+    <td><input type="number" value="${r.dailyLimitMinutes||0}" onchange="state.policy.rules[${i}].dailyLimitMinutes=parseInt(this.value||'0')" style="width:65px"/></td>
     <td><button class="sec" onclick="grantBonus('${esc(r.processName)}')">+15分</button> <button class="danger" onclick="state.policy.rules.splice(${i},1);renderRules()">删</button></td>
-  </tr>`).join('');
+  </tr>`;
+  }).join('');
 }
 async function savePolicy(){
   state.policy.enabled=document.getElementById('chkEnabled').checked;
@@ -486,6 +578,25 @@ async function grantBonus(proc){
   await fetch('/api/bonus',{method:'POST',body:JSON.stringify({processName:proc,minutes:'15'})});
   alert('已临时放行 15 分钟！');
   loadState();
+}
+async function captureScreen(){
+  const box=document.getElementById('shotBox'),msg=document.getElementById('shotMsg'),img=document.getElementById('shotImg');
+  box.style.display='block'; msg.textContent='正在获取受监管桌面画面...'; img.style.display='none';
+  const r=await fetch('/api/screenshot',{method:'POST'});
+  const j=await r.json();
+  msg.textContent=`[${j.localTime||''}] ${j.statusMessage||''}`;
+  if(j.ok && j.imageDataUrl){img.src=j.imageDataUrl;img.style.display='block';}
+}
+async function saveSettings(){
+  const r=await fetch('/api/settings',{method:'POST',body:JSON.stringify({
+    cloudServerUrl:document.getElementById('setUrl').value,
+    cloudApiToken:document.getElementById('setToken').value,
+    newPin:document.getElementById('setPin').value
+  })});
+  const j=await r.json();
+  alert(j.message||j.error);
+  document.getElementById('setToken').value='';
+  document.getElementById('setPin').value='';
 }
 loadState();
 </script>

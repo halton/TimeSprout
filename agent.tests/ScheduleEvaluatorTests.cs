@@ -98,60 +98,57 @@ public class ScheduleEvaluatorTests
     }
 
     [Fact]
-    public void MainWindow_LoadsAccountsAndPersistsSelectedTargetUsersAcrossReloads()
+    public void AppDiscovery_ClassifiesGuiVsConsoleExecutablesAccurately()
     {
-        string tempRoot = Path.Combine(Path.GetTempPath(), "ts_ui_test_" + Guid.NewGuid().ToString("N"));
-        string origBaseDir = StateStore.BaseDir;
-        Exception? threadEx = null;
+        string notepad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe");
+        string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
 
+        Assert.True(AppDiscovery.IsExecutableGuiSubsystem(notepad));
+        Assert.False(AppDiscovery.IsExecutableGuiSubsystem(cmd));
+    }
+
+    [Fact]
+    public void ScreenCapturer_EnforcesMonitoredUserPrivacyGuard()
+    {
+        var policy = new PolicyConfig
+        {
+            Enabled = true,
+            TargetUsers = new List<string> { "S-1-5-21-0000000000-1111111111-2222222222-1004" }
+        };
+
+        // Unmonitored parent account MUST be refused
+        Assert.False(ScreenCapturer.IsTargetMonitoredUser("S-1-5-21-0000000000-1111111111-2222222222-1001", policy));
+        // Monitored child account is permitted
+        Assert.True(ScreenCapturer.IsTargetMonitoredUser("S-1-5-21-0000000000-1111111111-2222222222-1004", policy));
+
+        // Live snapshot when active session user is NOT in TargetUsers must return Ok = false with privacy notice
+        var snap = ScreenCapturer.CaptureMonitoredSessionSnapshot("testpc", policy);
+        Assert.False(snap.Ok);
+    }
+
+    [Fact]
+    public void WebViewShellForm_ConstructsCleanlyOnStaThread()
+    {
+        Exception? threadEx = null;
         var sta = new Thread(() =>
         {
             try
             {
-                StateStore.BaseDir = tempRoot;
-                StateStore.EnsureDirectories();
-
-                // 1. Open MainWindow with empty initial policy -> must populate real OS accounts
-                var win1 = new TimeSprout.UI.MainWindow();
-                Assert.NotEmpty(win1.AccountItems);
-
-                // Explicitly select the first account and unselect others, add a rule, and save
-                string chosenSid = win1.AccountItems[0].Sid;
-                foreach (var a in win1.AccountItems)
-                {
-                    a.Selected = string.Equals(a.Sid, chosenSid, StringComparison.OrdinalIgnoreCase);
-                }
-
-                var savedPolicy = win1.BuildUpdatedPolicy();
-                Assert.Single(savedPolicy.TargetUsers);
-                Assert.Equal(chosenSid, savedPolicy.TargetUsers[0]);
-                StateStore.SavePolicy(savedPolicy);
-
-                // 2. Open a fresh MainWindow -> must restore the exact selected user SID!
-                var win2 = new TimeSprout.UI.MainWindow();
-                Assert.NotEmpty(win2.AccountItems);
-                var selectedAfterReload = win2.AccountItems.Where(a => a.Selected).Select(a => a.Sid).ToList();
-                Assert.Single(selectedAfterReload);
-                Assert.Equal(chosenSid, selectedAfterReload[0]);
+                using var form = new TimeSprout.UI.WebViewShellForm();
+                Assert.Contains("时光芽", form.Text);
             }
             catch (Exception ex)
             {
                 threadEx = ex;
             }
-            finally
-            {
-                StateStore.BaseDir = origBaseDir;
-                try { Directory.Delete(tempRoot, recursive: true); } catch { }
-            }
         });
-
         sta.SetApartmentState(ApartmentState.STA);
         sta.Start();
         sta.Join();
 
         if (threadEx is not null)
         {
-            throw new Exception("MainWindow STA UI test failed", threadEx);
+            throw new Exception("WebViewShellForm STA construction failed", threadEx);
         }
     }
 

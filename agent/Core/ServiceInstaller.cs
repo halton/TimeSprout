@@ -36,6 +36,13 @@ public static class ServiceInstaller
         if (!string.IsNullOrWhiteSpace(webPin)) StateStore.SetPin(settings, webPin.Trim());
         StateStore.SaveAgentSettings(settings);
 
+        // Save non-sensitive public endpoint hint so non-elevated WebView2 GUI shell knows custom Cloud URL / local port
+        StateStore.WriteJsonAtomic(Path.Combine(StateStore.BaseDir, "public_info.json"), new
+        {
+            cloudServerUrl = settings.CloudServerUrl,
+            localWebPort = settings.LocalWebPort
+        });
+
         // Copy current executable into C:\ProgramData\TimeSprout\TimeSprout.exe if running from elsewhere
         string currentExe = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
         string targetExe = Path.Combine(StateStore.BaseDir, "TimeSprout.exe");
@@ -57,6 +64,13 @@ public static class ServiceInstaller
                     {
                         CopyWithRetry(companion, Path.Combine(StateStore.BaseDir, Path.GetFileName(companion)));
                     }
+                }
+
+                // Also copy runtimes\ native loader folder (e.g. WebView2Loader.dll) when present
+                string srcRuntimes = Path.Combine(srcDir, "runtimes");
+                if (Directory.Exists(srcRuntimes))
+                {
+                    CopyDirectoryRecursive(srcRuntimes, Path.Combine(StateStore.BaseDir, "runtimes"));
                 }
             }
         }
@@ -163,6 +177,22 @@ public static class ServiceInstaller
             catch { }
         }
 
+        string runtimesDir = Path.Combine(dirPath, "runtimes");
+        if (Directory.Exists(runtimesDir))
+        {
+            foreach (var rf in Directory.GetFiles(runtimesDir, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var fi = new FileInfo(rf);
+                    var fSec = fi.GetAccessControl();
+                    fSec.SetAccessRuleProtection(isProtected: false, preserveInheritance: true);
+                    fi.SetAccessControl(fSec);
+                }
+                catch { }
+            }
+        }
+
         // 2. Sensitive data subdirectory (tokens, PIN hash, policy, logs): strictly SYSTEM + Administrators ONLY
         Directory.CreateDirectory(StateStore.DataDir);
         var dataDirInfo = new DirectoryInfo(StateStore.DataDir);
@@ -219,6 +249,19 @@ public static class ServiceInstaller
         }
     }
 
+    private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
+    {
+        Directory.CreateDirectory(targetDir);
+        foreach (var file in Directory.GetFiles(sourceDir))
+        {
+            CopyWithRetry(file, Path.Combine(targetDir, Path.GetFileName(file)));
+        }
+        foreach (var sub in Directory.GetDirectories(sourceDir))
+        {
+            CopyDirectoryRecursive(sub, Path.Combine(targetDir, Path.GetFileName(sub)));
+        }
+    }
+
     private static void CreateDesktopShortcut(string targetExe)
     {
         try
@@ -238,7 +281,7 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk.Replace("'", "''
 $s.TargetPath = '{targetExe.Replace("'", "''")}'
 $s.WorkingDirectory = '{StateStore.BaseDir.Replace("'", "''")}'
 $s.IconLocation = 'C:\Windows\System32\shell32.dll,265'
-$s.Description = '应用可用时段管理（支持云端 MSA 网页与跨登录账户管控）'
+$s.Description = '时光芽 TimeSprout — 儿童健康用网与时间守护（WebView2 控制台）'
 $s.Save()
 ";
                 RunPowerShellEncoded(ps);

@@ -203,5 +203,53 @@ test("Cloud Worker enforces MSA RS256 OAuth allowlist, syncs Windows Agent, and 
   assert.equal(sync2Json.commands.length, 1);
   assert.equal(sync2Json.commands[0].type, "kill_process");
 
+  // 7. MSA Admin requests on-demand screenshot -> Agent uploads -> only MSA Admin can view
+  const reqShot = await worker.fetch(
+    new Request("https://sprout.ciyuanllm.net/api/admin/request-screenshot?deviceId=testpc", {
+      method: "POST",
+      headers: { Cookie: cookieHeader }
+    }),
+    env
+  );
+  assert.equal(reqShot.status, 200);
+
+  const uploadShot = await worker.fetch(
+    new Request("https://sprout.ciyuanllm.net/api/agent/screenshot", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.AGENT_API_TOKEN}` },
+      body: JSON.stringify({
+        ok: true,
+        deviceId: "testpc",
+        capturedAtUtc: new Date().toISOString(),
+        localTime: "2026-12-13 14:25:00",
+        userName: "KidUser",
+        width: 1600,
+        height: 1000,
+        statusMessage: "已截取受监管账户当前屏幕",
+        imageDataUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
+      })
+    }),
+    env
+  );
+  assert.equal(uploadShot.status, 200);
+
+  const unauthGetShot = await worker.fetch(
+    new Request("https://sprout.ciyuanllm.net/api/admin/screenshot?deviceId=testpc"),
+    env
+  );
+  assert.equal(unauthGetShot.status, 401);
+
+  const authGetShot = await worker.fetch(
+    new Request("https://sprout.ciyuanllm.net/api/admin/screenshot?deviceId=testpc", {
+      headers: { Cookie: cookieHeader }
+    }),
+    env
+  );
+  assert.equal(authGetShot.status, 200);
+  const shotData = await authGetShot.json();
+  assert.equal(shotData.screenshot.ok, true);
+  assert.equal(shotData.screenshot.width, 1600);
+  assert.match(shotData.screenshot.imageDataUrl, /^data:image\/jpeg;base64,/);
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

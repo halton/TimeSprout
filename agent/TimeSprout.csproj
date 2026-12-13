@@ -2,17 +2,19 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
     <AssemblyName>TimeSprout</AssemblyName>
     <RootNamespace>TimeSprout</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <Authors>Halton Huo</Authors>
     <Description>Cross-account Windows application usage schedule &amp; quota guard with Cloudflare MSA Web Control.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <Using Include="System.IO" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
 </Project>

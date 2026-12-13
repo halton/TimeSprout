@@ -182,23 +182,30 @@ export function renderWebConsoleHtml(msaClientId: string, msaTenant: string): st
         </label>
         <div id="deviceMeta" style="color:var(--muted);font-size:12px;margin-top:4px;"></div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <button class="btn btn-soft" onclick="jumpAndCaptureScreenshot()">📸 截屏看受监管桌面</button>
         <button class="btn btn-outline" onclick="refreshDevice()">刷新状态</button>
         <button id="btnSave" class="btn btn-primary" onclick="savePolicy()">保存设置并同步到电脑</button>
       </div>
     </div>
 
     <div class="tabs">
-      <button class="tab active" onclick="switchTab('rules', this)">⏰ 应用允许时段与限额</button>
+      <button class="tab active" id="tabBtnRules" onclick="switchTab('rules', this)">⏰ 应用允许时段与限额</button>
       <button class="tab" id="tabBtnAccounts" onclick="switchTab('accounts', this)">👤 受控 Windows 登录账户</button>
-      <button class="tab" onclick="switchTab('live', this)">⚡ 实时运行与远程关闭</button>
+      <button class="tab" id="tabBtnScreen" onclick="switchTab('screen', this)">📸 实时画面查看</button>
+      <button class="tab" id="tabBtnLive" onclick="switchTab('live', this)">⚡ 实时运行与远程关闭</button>
       <button class="tab" onclick="switchTab('logs', this)">📋 拦截日志</button>
     </div>
 
     <!-- Tab: Rules -->
     <div id="tab-rules" class="card">
       <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <select id="ruleGuiFilter" onchange="renderAll()" style="font-weight:600;border-color:#93c5fd;background:#eff6ff;color:#1d4ed8;">
+            <option value="gui" selected>🖥️ 带 GUI 应用 (默认)</option>
+            <option value="nogui">⌨️ 不带 GUI 应用</option>
+            <option value="all">全部应用</option>
+          </select>
           <button class="btn btn-soft" onclick="openAppPicker()">+ 从电脑已安装应用添加</button>
           <button class="btn btn-outline" onclick="addBlankRule()">+ 手动输入 .exe</button>
           <button class="btn btn-outline" onclick="applyPreset('18:00-20:30','09:30-11:30, 15:00-20:30')">全部设为：平日晚间+周末</button>
@@ -218,10 +225,34 @@ export function renderWebConsoleHtml(msaClientId: string, msaTenant: string): st
       <div id="accountsContainer" style="display:grid;gap:10px;"></div>
     </div>
 
+    <!-- Tab: Screen Capture -->
+    <div id="tab-screen" class="card" style="display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <div>
+          <h4 style="margin:0 0 4px 0;">📸 受监管账号实时桌面截屏</h4>
+          <small style="color:var(--muted);">隐私保护：仅当已勾选的受监管账号正在活跃使用桌面时允许截屏；其他成员桌面自动拒绝，云端图片 10 分钟后自动销毁。</small>
+        </div>
+        <button id="btnTriggerShot" class="btn btn-primary" onclick="requestRemoteScreenshot()">📸 立即截屏查看</button>
+      </div>
+      <div id="shotStatus" style="padding:10px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:8px;font-size:13px;color:#334155;">
+        点击右上角「📸 立即截屏查看」，受控电脑将在约 3~6 秒内回传当前画面。
+      </div>
+      <div id="shotImageWrap" style="margin-top:12px;display:none;text-align:center;">
+        <img id="shotImage" style="max-width:100%;border-radius:10px;border:1px solid var(--border);box-shadow:0 4px 12px rgba(0,0,0,.08);cursor:zoom-in;" onclick="window.open(this.src,'_blank')" title="点击在新标签页放大查看" />
+      </div>
+    </div>
+
     <!-- Tab: Live Processes -->
     <div id="tab-live" class="card" style="display:none;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <h4 style="margin:0;">受控账户当前正在运行的应用进程</h4>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h4 style="margin:0;">受控账户当前正在运行的应用进程</h4>
+          <select id="liveGuiFilter" onchange="renderAll()" style="font-weight:600;">
+            <option value="gui" selected>🖥️ 仅带 GUI 窗口进程 (默认)</option>
+            <option value="nogui">⌨️ 无 GUI 后台/命令行进程</option>
+            <option value="all">全部进程</option>
+          </select>
+        </div>
         <button class="btn btn-outline" onclick="sendCmd('reset_usage',{})">清零今日全部累计时长</button>
       </div>
       <div id="liveContainer"></div>
@@ -238,7 +269,14 @@ export function renderWebConsoleHtml(msaClientId: string, msaTenant: string): st
   <div id="appModal" class="modal-mask">
     <div class="modal">
       <h3 style="margin:0 0 10px 0;">从受控电脑已安装应用中选择添加</h3>
-      <input type="text" id="appSearch" placeholder="输入名称或 .exe 搜索..." oninput="renderDiscoveredList()" style="width:100%;margin-bottom:10px;" />
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <select id="pickerGuiFilter" onchange="renderDiscoveredList()" style="font-weight:600;border-color:#93c5fd;background:#eff6ff;color:#1d4ed8;">
+          <option value="gui" selected>🖥️ 带 GUI 应用 (默认)</option>
+          <option value="nogui">⌨️ 不带 GUI 应用</option>
+          <option value="all">全部应用</option>
+        </select>
+        <input type="text" id="appSearch" placeholder="输入名称或 .exe 搜索..." oninput="renderDiscoveredList()" style="flex:1;" />
+      </div>
       <div id="discoveredList" style="overflow-y:auto;flex:1;border:1px solid var(--border);border-radius:8px;padding:8px;"></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
         <button class="btn btn-outline" onclick="document.getElementById('appModal').style.display='none'">关闭</button>
@@ -422,10 +460,17 @@ function renderAll() {
     document.getElementById('deviceMeta').textContent = '点击右上角「+ 配对电脑命令」即可将受控电脑接入云端';
   }
 
-  // Render Rules
+  // Render Rules (filtered by GUI / non-GUI, defaulting to GUI-only)
+  const discoveredByExe = new Map(((st.discoveredApps) || []).map(a => [String(a.exe || '').toLowerCase(), a.isGui !== false]));
+  const ruleFilterMode = (document.getElementById('ruleGuiFilter') || {}).value || 'gui';
   const usageBySid = st.usageTodaySeconds || {};
-  const rulesHtml = (pol.rules || []).map((r, idx) => {
+  const visibleRules = (pol.rules || []).map((r, idx) => {
     const key = (r.processName || '').trim().toLowerCase();
+    const isGui = discoveredByExe.has(key) ? discoveredByExe.get(key) : (r.isGui !== false);
+    return { r, idx, key, isGui };
+  }).filter(item => ruleFilterMode === 'all' || (ruleFilterMode === 'gui' ? item.isGui : !item.isGui));
+
+  const rulesHtml = visibleRules.map(({ r, idx, key, isGui }) => {
     let usedSec = 0;
     for (const sid of (pol.targetUsers || [])) {
       if (usageBySid[sid] && usageBySid[sid][key]) usedSec += usageBySid[sid][key];
@@ -433,7 +478,7 @@ function renderAll() {
     const usedMin = Math.floor(usedSec / 60);
     return '<div class="rule-row">' +
       '<label style="display:flex;align-items:center;gap:4px"><input type="checkbox" ' + (r.enabled ? 'checked' : '') + ' onchange="deviceData.policy.rules[' + idx + '].enabled=this.checked;markDirty()"/>启用</label>' +
-      '<div><input type="text" value="' + esc(r.appName) + '" onchange="deviceData.policy.rules[' + idx + '].appName=this.value;markDirty()" style="width:100%;font-weight:600"/><div style="font-size:11px;color:#64748b;margin-top:2px">' + esc(r.processName) + '</div></div>' +
+      '<div><input type="text" value="' + esc(r.appName) + '" onchange="deviceData.policy.rules[' + idx + '].appName=this.value;markDirty()" style="width:100%;font-weight:600"/><div style="font-size:11px;color:#64748b;margin-top:2px">' + (isGui ? '🖥️ GUI · ' : '⌨️ 无GUI · ') + esc(r.processName) + '</div></div>' +
       '<div><div style="font-size:11px;color:#64748b">周一至周五</div><input type="text" value="' + esc(r.weekdaySchedule) + '" onchange="deviceData.policy.rules[' + idx + '].weekdaySchedule=this.value;markDirty()" style="width:100%"/></div>' +
       '<div><div style="font-size:11px;color:#64748b">周六至周日</div><input type="text" value="' + esc(r.weekendSchedule) + '" onchange="deviceData.policy.rules[' + idx + '].weekendSchedule=this.value;markDirty()" style="width:100%"/></div>' +
       '<div><div style="font-size:11px;color:#64748b">每日上限(分)</div><input type="number" min="0" value="' + (r.dailyLimitMinutes || 0) + '" onchange="deviceData.policy.rules[' + idx + '].dailyLimitMinutes=parseInt(this.value||0);markDirty()" style="width:100%"/></div>' +
@@ -444,7 +489,7 @@ function renderAll() {
       '</div>' +
     '</div>';
   }).join('');
-  document.getElementById('rulesContainer').innerHTML = rulesHtml || '<p style="color:var(--muted)">暂无应用规则，请点击上方「+ 从电脑已安装应用添加」。</p>';
+  document.getElementById('rulesContainer').innerHTML = rulesHtml || '<p style="color:var(--muted)">当前分类下暂无应用规则，可切换左上方 GUI/无GUI 筛选或点击「+ 从电脑已安装应用添加」。</p>';
 
   // Render Accounts
   const accs = st.accounts || [];
@@ -467,17 +512,18 @@ function renderAll() {
     '</div>'
   ).join('') : '<p style="color:var(--muted)">等待受控电脑同步本地账户列表...</p>';
 
-  // Render Live Processes
-  const running = st.runningApps || [];
+  // Render Live Processes (filtered by GUI window vs non-GUI background, defaulting to GUI-only)
+  const liveMode = (document.getElementById('liveGuiFilter') || {}).value || 'gui';
+  const running = (st.runningApps || []).filter(p => liveMode === 'all' || (liveMode === 'gui' ? p.isGui !== false : p.isGui === false));
   document.getElementById('liveContainer').innerHTML = running.length ? running.map(p =>
     '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);">' +
-      '<div><b>' + esc(p.exe) + '</b> ' + (p.title ? '<span style="color:#64748b">(' + esc(p.title) + ')</span>' : '') + ' <small style="color:#94a3b8">用户: ' + esc(p.userName) + ' | PID: ' + p.pid + '</small></div>' +
+      '<div><b>' + (p.isGui !== false ? '🖥️ ' : '⌨️ ') + esc(p.exe) + '</b> ' + (p.title ? '<span style="color:#64748b">(' + esc(p.title) + ')</span>' : '') + ' <small style="color:#94a3b8">用户: ' + esc(p.userName) + ' | PID: ' + p.pid + '</small></div>' +
       '<div style="display:flex;gap:6px">' +
-        '<button class="btn btn-soft" style="padding:4px 8px;font-size:12px" onclick="quickAddFromLive(\\'' + escJs(p.exe) + '\\')">加入时段管控</button>' +
+        '<button class="btn btn-soft" style="padding:4px 8px;font-size:12px" onclick="quickAddFromLive(\\'' + escJs(p.exe) + '\\',' + (p.isGui !== false) + ')">加入时段管控</button>' +
         '<button class="btn btn-danger" style="padding:4px 8px;font-size:12px" onclick="sendCmd(\\'kill_process\\',{pid:\\'' + p.pid + '\\',processName:\\'' + escJs(p.exe) + '\\'})">立即关闭</button>' +
       '</div>' +
     '</div>'
-  ).join('') : '<p style="color:var(--muted)">当前受控账户下没有正在运行的非系统桌面应用。</p>';
+  ).join('') : '<p style="color:var(--muted)">当前筛选条件下没有正在运行的应用进程（可切换上方筛选查看后台无界面进程）。</p>';
 
   // Render Logs
   document.getElementById('logsPre').textContent = (st.recentLogs && st.recentLogs.length) ? st.recentLogs.join('\\n') : '暂无拦截记录';
@@ -512,12 +558,13 @@ function addBlankRule() {
   renderAll();
 }
 
-function quickAddFromLive(exe) {
+function quickAddFromLive(exe, isGui) {
   const exists = (deviceData.policy.rules || []).find(r => r.processName.toLowerCase() === exe.toLowerCase());
   if (!exists) {
     deviceData.policy.rules.unshift({
       appName: exe.replace(/\\.exe$/i, ''),
       processName: exe,
+      isGui: isGui !== false,
       enabled: true,
       weekdaySchedule: '18:00-20:30',
       weekendSchedule: '09:30-11:30, 15:00-20:30',
@@ -527,7 +574,7 @@ function quickAddFromLive(exe) {
     exists.enabled = true;
   }
   markDirty();
-  switchTab('rules', document.querySelector('.tab'));
+  switchTab('rules', document.getElementById('tabBtnRules'));
   renderAll();
 }
 
@@ -548,22 +595,26 @@ function openAppPicker() {
 
 function renderDiscoveredList() {
   const kw = (document.getElementById('appSearch').value || '').toLowerCase();
-  const list = ((deviceData.status && deviceData.status.discoveredApps) || [])
+  const mode = (document.getElementById('pickerGuiFilter') || {}).value || 'gui';
+  const allApps = (deviceData.status && deviceData.status.discoveredApps) || [];
+  const list = allApps
+    .filter(a => mode === 'all' || (mode === 'gui' ? a.isGui !== false : a.isGui === false))
     .filter(a => !kw || (a.name + ' ' + a.exe).toLowerCase().includes(kw));
   document.getElementById('discoveredList').innerHTML = list.length ? list.map(a =>
     '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 8px;border-bottom:1px solid #f1f5f9;">' +
-      '<span><b>' + esc(a.name) + '</b> <small style="color:#64748b">(' + esc(a.exe) + ')</small></span>' +
-      '<button class="btn btn-soft" style="padding:4px 10px;font-size:12px" onclick="pickDiscovered(\\'' + escJs(a.name) + '\\',\\'' + escJs(a.exe) + '\\')">添加</button>' +
+      '<span>' + (a.isGui !== false ? '🖥️ ' : '⌨️ ') + '<b>' + esc(a.name) + '</b> <small style="color:#64748b">(' + esc(a.exe) + ')</small></span>' +
+      '<button class="btn btn-soft" style="padding:4px 10px;font-size:12px" onclick="pickDiscovered(\\'' + escJs(a.name) + '\\',\\'' + escJs(a.exe) + '\\',' + (a.isGui !== false) + ')">添加</button>' +
     '</div>'
-  ).join('') : '<p style="color:var(--muted);padding:8px">暂无匹配的已安装应用</p>';
+  ).join('') : '<p style="color:var(--muted);padding:8px">当前分类下暂无匹配的已安装应用</p>';
 }
 
-function pickDiscovered(name, exe) {
+function pickDiscovered(name, exe, isGui) {
   const exists = (deviceData.policy.rules || []).find(r => r.processName.toLowerCase() === exe.toLowerCase());
   if (!exists) {
     deviceData.policy.rules.unshift({
       appName: name,
       processName: exe,
+      isGui: isGui !== false,
       enabled: true,
       weekdaySchedule: '18:00-20:30',
       weekendSchedule: '09:30-11:30, 15:00-20:30',
@@ -626,8 +677,53 @@ async function showPairModal() {
   document.getElementById('pairModal').style.display = 'flex';
 }
 
+function jumpAndCaptureScreenshot() {
+  switchTab('screen', document.getElementById('tabBtnScreen'));
+  requestRemoteScreenshot();
+}
+
+async function requestRemoteScreenshot() {
+  const btn = document.getElementById('btnTriggerShot');
+  const statusEl = document.getElementById('shotStatus');
+  const wrapEl = document.getElementById('shotImageWrap');
+  const imgEl = document.getElementById('shotImage');
+  btn.disabled = true;
+  btn.textContent = '⏳ 正在请求截屏...';
+  statusEl.textContent = '已向受控电脑发送截屏请求，正在等待电脑回传画面（约需 3~6 秒）...';
+
+  try {
+    const reqResp = await fetch('/api/admin/request-screenshot?deviceId=' + encodeURIComponent(currentDeviceId), { method: 'POST' });
+    const reqJson = await reqResp.json();
+    const reqTime = Date.parse(reqJson.requestedAtUtc || new Date().toISOString()) - 1500;
+
+    for (let i = 0; i < 10; i++) {
+      await new Promise(res => setTimeout(res, 1500));
+      const pollResp = await fetch('/api/admin/screenshot?deviceId=' + encodeURIComponent(currentDeviceId));
+      if (!pollResp.ok) continue;
+      const pollJson = await pollResp.json();
+      const shot = pollJson.screenshot;
+      if (shot && shot.capturedAtUtc && Date.parse(shot.capturedAtUtc) >= reqTime) {
+        statusEl.textContent = '[' + (shot.localTime || new Date(shot.capturedAtUtc).toLocaleString()) + '] ' + (shot.statusMessage || '');
+        if (shot.ok && shot.imageDataUrl) {
+          imgEl.src = shot.imageDataUrl;
+          wrapEl.style.display = 'block';
+        } else {
+          wrapEl.style.display = 'none';
+        }
+        return;
+      }
+    }
+    statusEl.textContent = '等待截屏回传超时（请确认受控电脑当前在线，稍后可重试）。';
+  } catch (e) {
+    statusEl.textContent = '请求截屏异常：' + e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📸 立即截屏查看';
+  }
+}
+
 function switchTab(name, btn) {
-  for (const id of ['rules', 'accounts', 'live', 'logs']) {
+  for (const id of ['rules', 'accounts', 'screen', 'live', 'logs']) {
     document.getElementById('tab-' + id).style.display = (id === name) ? 'block' : 'none';
   }
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
