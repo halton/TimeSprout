@@ -358,7 +358,7 @@ export default {
     }
 
     // 5. Serve Cloud Web Console SPA
-    return new Response(renderWebConsoleHtml(env.MSA_CLIENT_ID || "", env.MSA_TENANT || "common"), {
+    return new Response(renderWebConsoleHtml(env.MSA_CLIENT_ID || "", env.MSA_TENANT || "consumers"), {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",

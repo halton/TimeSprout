@@ -8,9 +8,8 @@ routes = [
 ]
 
 [vars]
-# Microsoft Entra / Personal Microsoft Account (MSA) SPA Client ID
-# Set via wrangler.toml or `npx wrangler secret put MSA_CLIENT_ID`
-MSA_TENANT = "common"
+# Personal Microsoft Account (MSA) endpoint ("consumers" supports both Personal-only and Multi-tenant+Personal apps)
+MSA_TENANT = "consumers"
 
 # KV Namespace binding (scripts/deploy-cloudflare.ps1 automatically creates & binds GUARD_KV if needed)
 # [[kv_namespaces]]

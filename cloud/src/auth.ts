@@ -86,7 +86,11 @@ export async function verifyMicrosoftIdToken(
   if (!payload.aud || payload.aud.toLowerCase() !== expectedClientId.trim().toLowerCase()) {
     throw new Error("令牌 Client ID (aud) 不匹配");
   }
-  if (!payload.tid || payload.iss !== `https://login.microsoftonline.com/${payload.tid}/v2.0`) {
+  const validIssuer =
+    (payload.tid && payload.iss === `https://login.microsoftonline.com/${payload.tid}/v2.0`) ||
+    payload.iss === "https://login.live.com" ||
+    payload.iss === "https://login.live.com/";
+  if (!validIssuer) {
     throw new Error("无效的 Microsoft 签发者 (iss)");
   }
   if (!payload.exp || payload.exp < nowSec - 30) {
@@ -104,7 +108,7 @@ export async function verifyMicrosoftIdToken(
     jwks = await customJwksFetcher();
   } else {
     if (!cachedJwks || Date.now() - cachedJwks.fetchedAt > 3600_000) {
-      const resp = await fetch("https://login.microsoftonline.com/common/discovery/v2.0/keys");
+      const resp = await fetch("https://login.microsoftonline.com/consumers/discovery/v2.0/keys");
       if (!resp.ok) throw new Error("无法获取 Microsoft 公钥列表");
       const data = (await resp.json()) as { keys: JwkKey[] };
       cachedJwks = { keys: data.keys || [], fetchedAt: Date.now() };
@@ -113,11 +117,11 @@ export async function verifyMicrosoftIdToken(
   }
 
   const jwk = jwks.keys.find((k) => k.kid === header.kid && k.kty === "RSA");
-  if (!jwk) throw new Error("未找到匹配的 Microsoft 签名公钥");
+  if (!jwk || !jwk.n || !jwk.e) throw new Error("未找到匹配的 Microsoft 签名公钥");
 
   const cryptoKey = await crypto.subtle.importKey(
     "jwk",
-    jwk as JsonWebKey,
+    { kty: "RSA", n: jwk.n, e: jwk.e, alg: "RS256", ext: true },
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
     false,
     ["verify"]
