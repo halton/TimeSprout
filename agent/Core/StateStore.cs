@@ -8,10 +8,11 @@ namespace TimeSprout.Core;
 public static class StateStore
 {
     public static string BaseDir { get; set; } = @"C:\ProgramData\TimeSprout";
-    public static string AgentSettingsPath => Path.Combine(BaseDir, "agent.json");
-    public static string PolicyPath => Path.Combine(BaseDir, "policy.json");
-    public static string UsagePath => Path.Combine(BaseDir, "usage.json");
-    public static string LogPath => Path.Combine(BaseDir, "logs", "enforcer.log");
+    public static string DataDir => Path.Combine(BaseDir, "data");
+    public static string AgentSettingsPath => Path.Combine(DataDir, "agent.json");
+    public static string PolicyPath => Path.Combine(DataDir, "policy.json");
+    public static string UsagePath => Path.Combine(DataDir, "usage.json");
+    public static string LogPath => Path.Combine(DataDir, "logs", "enforcer.log");
 
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,7 +26,39 @@ public static class StateStore
     public static void EnsureDirectories()
     {
         Directory.CreateDirectory(BaseDir);
-        Directory.CreateDirectory(Path.Combine(BaseDir, "logs"));
+        Directory.CreateDirectory(DataDir);
+        Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
+
+        // Migrate root-level data files into protected DataDir if present
+        foreach (var fileName in new[] { "agent.json", "policy.json", "usage.json" })
+        {
+            string oldFile = Path.Combine(BaseDir, fileName);
+            string newFile = Path.Combine(DataDir, fileName);
+            if (File.Exists(oldFile))
+            {
+                try
+                {
+                    if (!File.Exists(newFile)) File.Move(oldFile, newFile);
+                    else File.Delete(oldFile);
+                }
+                catch { }
+            }
+        }
+
+        string oldLogDir = Path.Combine(BaseDir, "logs");
+        if (Directory.Exists(oldLogDir))
+        {
+            try
+            {
+                string oldLog = Path.Combine(oldLogDir, "enforcer.log");
+                if (File.Exists(oldLog) && !File.Exists(LogPath))
+                {
+                    File.Move(oldLog, LogPath);
+                }
+                Directory.Delete(oldLogDir, recursive: true);
+            }
+            catch { }
+        }
     }
 
     public static AgentSettings LoadAgentSettings()

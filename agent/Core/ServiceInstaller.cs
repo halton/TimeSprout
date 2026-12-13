@@ -61,6 +61,9 @@ public static class ServiceInstaller
             }
         }
 
+        // Ensure newly copied/overwritten binaries inherit BaseDir ReadAndExecute ACL
+        LockDownDirectoryAcl(StateStore.BaseDir);
+
         // Ensure Windows Parental Controls service (WpcMonSvc) is set to Automatic as well
         RunProcessSilent("sc.exe", "config WpcMonSvc start= auto");
         RunProcessSilent("sc.exe", "start WpcMonSvc");
@@ -135,17 +138,39 @@ public static class ServiceInstaller
 
     private static void LockDownDirectoryAcl(string dirPath)
     {
-        var dirInfo = new DirectoryInfo(dirPath);
-        var security = new DirectorySecurity();
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
         var flags = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
         var sysSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
 
-        security.AddAccessRule(new FileSystemAccessRule(sysSid, FileSystemRights.FullControl, flags, PropagationFlags.None, AccessControlType.Allow));
-        security.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, flags, PropagationFlags.None, AccessControlType.Allow));
-        dirInfo.SetAccessControl(security);
+        // 1. Executable directory: allow Users ReadAndExecute so non-elevated Explorer can launch shortcut & trigger UAC elevation
+        var baseDirInfo = new DirectoryInfo(dirPath);
+        var baseSec = new DirectorySecurity();
+        baseSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        baseSec.AddAccessRule(new FileSystemAccessRule(sysSid, FileSystemRights.FullControl, flags, PropagationFlags.None, AccessControlType.Allow));
+        baseSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, flags, PropagationFlags.None, AccessControlType.Allow));
+        baseSec.AddAccessRule(new FileSystemAccessRule(usersSid, FileSystemRights.ReadAndExecute, flags, PropagationFlags.None, AccessControlType.Allow));
+        baseDirInfo.SetAccessControl(baseSec);
+
+        foreach (var file in baseDirInfo.GetFiles())
+        {
+            try
+            {
+                var fSec = file.GetAccessControl();
+                fSec.SetAccessRuleProtection(isProtected: false, preserveInheritance: true);
+                file.SetAccessControl(fSec);
+            }
+            catch { }
+        }
+
+        // 2. Sensitive data subdirectory (tokens, PIN hash, policy, logs): strictly SYSTEM + Administrators ONLY
+        Directory.CreateDirectory(StateStore.DataDir);
+        var dataDirInfo = new DirectoryInfo(StateStore.DataDir);
+        var dataSec = new DirectorySecurity();
+        dataSec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        dataSec.AddAccessRule(new FileSystemAccessRule(sysSid, FileSystemRights.FullControl, flags, PropagationFlags.None, AccessControlType.Allow));
+        dataSec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, flags, PropagationFlags.None, AccessControlType.Allow));
+        dataDirInfo.SetAccessControl(dataSec);
     }
 
     private static void StopTaskAndProcesses(string taskName, bool deleteTask)

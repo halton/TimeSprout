@@ -18,8 +18,8 @@ Write-Host "=== 🌱 时光芽 TimeSprout · GitHub 仓库创建与自动发版�
 
 & $ghExe auth status 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "正在打开浏览器登录 GitHub..." -ForegroundColor Yellow
-    & $ghExe auth login --hostname github.com --git-protocol https --web
+    Write-Host "正在打开浏览器登录 GitHub（含 workflow 流水线权限）..." -ForegroundColor Yellow
+    & $ghExe auth login --hostname github.com --git-protocol https --scopes "repo,workflow" --web
 }
 
 $visFlag = if ($Private) { "--private" } else { "--public" }
