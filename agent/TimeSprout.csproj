@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>TimeSprout</AssemblyName>
     <RootNamespace>TimeSprout</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Authors>Halton Huo</Authors>
     <Description>Cross-account Windows application usage schedule &amp; quota guard with Cloudflare MSA Web Control.</Description>
   </PropertyGroup>

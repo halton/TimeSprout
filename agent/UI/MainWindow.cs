@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -37,9 +38,11 @@ public sealed class AccountRowVm : INotifyPropertyChanged
     public string Sid { get; init; } = "";
     public string Name { get; init; } = "";
     public string FullName { get; init; } = "";
+    public bool IsCurrentLogin { get; init; }
     public bool Selected { get => _selected; set { _selected = value; Notify(nameof(Selected)); } }
     public bool IsAdmin { get => _isAdmin; set { _isAdmin = value; Notify(nameof(IsAdmin)); Notify(nameof(Label)); } }
-    public string Label => $"{Name}{(string.IsNullOrWhiteSpace(FullName) ? "" : $" ({FullName})")}  —  {(IsAdmin ? "管理员 (建议切换为标准用户)" : "标准用户 (防绕过已生效)")}";
+    public string DisplayName => string.IsNullOrWhiteSpace(FullName) ? Name : $"{Name} ({FullName})";
+    public string Label => $"{DisplayName}{(IsCurrentLogin ? " [当前登录]" : "")}  —  {(IsAdmin ? "管理员 (建议切换为标准用户)" : "标准用户 (防绕过已生效)")}";
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
@@ -52,11 +55,16 @@ public sealed class MainWindow : Window
     private readonly TextBox _txtCloudUrl = new() { Width = 280, Padding = new Thickness(6, 4, 6, 4) };
     private readonly PasswordBox _txtCloudToken = new() { Width = 210, Padding = new Thickness(6, 4, 6, 4) };
     private readonly PasswordBox _txtLocalPin = new() { Width = 120, Padding = new Thickness(6, 4, 6, 4) };
-    private readonly ListBox _lstAccounts = new() { MaxHeight = 95, BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    private readonly TextBlock _txtAccountsHeader = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly StackPanel _accountsStack = new();
     private readonly DataGrid _gridRules = new() { AutoGenerateColumns = false, CanUserAddRows = false, RowHeight = 31 };
 
     private readonly ObservableCollection<AccountRowVm> _accounts = new();
     private readonly ObservableCollection<RuleRowVm> _rules = new();
+    private readonly string _currentUserSid = WindowsIdentity.GetCurrent().User?.Value ?? "";
+
+    public IReadOnlyList<AccountRowVm> AccountItems => _accounts;
+    public IReadOnlyList<RuleRowVm> RuleItems => _rules;
 
     public MainWindow()
     {
@@ -130,24 +138,28 @@ public sealed class MainWindow : Window
 
         // 2. Accounts Card
         var accCard = CreateCard();
-        var accDock = new DockPanel();
-        var btnToggleRole = CreateButton("切换高亮账户类型 (标准用户 ⇄ 管理员)", isPrimary: false);
-        btnToggleRole.VerticalAlignment = VerticalAlignment.Center;
-        btnToggleRole.Click += OnToggleAccountRole;
-        DockPanel.SetDock(btnToggleRole, Dock.Right);
-        accDock.Children.Add(btnToggleRole);
+        var accOuter = new StackPanel();
+        var accTopBar = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var btnSelectStd = CreateButton("快捷勾选标准用户", isPrimary: false);
+        btnSelectStd.Padding = new Thickness(10, 4, 10, 4);
+        btnSelectStd.Click += (_, _) =>
+        {
+            foreach (var a in _accounts) a.Selected = !a.IsAdmin;
+            RebuildAccountsPanel();
+        };
+        DockPanel.SetDock(btnSelectStd, Dock.Right);
+        accTopBar.Children.Add(btnSelectStd);
+        accTopBar.Children.Add(_txtAccountsHeader);
+        accOuter.Children.Add(accTopBar);
 
-        var accLeft = new StackPanel();
-        accLeft.Children.Add(new TextBlock { Text = "1. 勾选需要生效的 Windows 登录账户：", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
-        var factory = new FrameworkElementFactory(typeof(CheckBox));
-        factory.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(AccountRowVm.Selected)) { Mode = BindingMode.TwoWay });
-        factory.SetBinding(ContentControl.ContentProperty, new Binding(nameof(AccountRowVm.Label)));
-        factory.SetValue(MarginProperty, new Thickness(2, 2, 2, 2));
-        _lstAccounts.ItemTemplate = new DataTemplate { VisualTree = factory };
-        _lstAccounts.ItemsSource = _accounts;
-        accLeft.Children.Add(_lstAccounts);
-        accDock.Children.Add(accLeft);
-        accCard.Child = accDock;
+        var accScroll = new ScrollViewer
+        {
+            MaxHeight = 145,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = _accountsStack
+        };
+        accOuter.Children.Add(accScroll);
+        accCard.Child = accOuter;
         Grid.SetRow(accCard, 2);
         root.Children.Add(accCard);
 
@@ -219,6 +231,8 @@ public sealed class MainWindow : Window
         Content = root;
     }
 
+    public void ReloadState() => LoadAll();
+
     private void LoadAll()
     {
         var settings = StateStore.LoadAgentSettings();
@@ -227,7 +241,7 @@ public sealed class MainWindow : Window
 
         var policy = StateStore.LoadPolicy();
         _chkEnabled.IsChecked = policy.Enabled;
-        var targetSet = new HashSet<string>(policy.TargetUsers, StringComparer.OrdinalIgnoreCase);
+        var targetSet = new HashSet<string>(policy.TargetUsers ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
 
         _accounts.Clear();
         foreach (var u in WindowsAccountManager.GetInteractiveLocalUsers())
@@ -238,9 +252,11 @@ public sealed class MainWindow : Window
                 Name = u.Name,
                 FullName = u.FullName,
                 IsAdmin = u.IsAdmin,
+                IsCurrentLogin = string.Equals(u.Sid, _currentUserSid, StringComparison.OrdinalIgnoreCase),
                 Selected = targetSet.Count > 0 ? targetSet.Contains(u.Sid) : !u.IsAdmin
             });
         }
+        RebuildAccountsPanel();
 
         _rules.Clear();
         foreach (var r in policy.Rules)
@@ -259,17 +275,88 @@ public sealed class MainWindow : Window
         _txtServiceStatus.Text = $"后台守护状态：{ServiceInstaller.GetServiceStatusSummary()} ｜ 本机应急网页：http://localhost:{settings.LocalWebPort}";
     }
 
-    private void OnToggleAccountRole(object sender, RoutedEventArgs e)
+    private void RebuildAccountsPanel()
     {
-        var sel = _lstAccounts.SelectedItem as AccountRowVm ?? _accounts.FirstOrDefault(a => a.Selected);
-        if (sel is null)
+        _accountsStack.Children.Clear();
+        UpdateSelectedAccountsSummary();
+
+        if (_accounts.Count == 0)
         {
-            MessageBox.Show("请先点击选中一个需要切换权限的账户。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            _accountsStack.Children.Add(new TextBlock
+            {
+                Text = "未检测到可用的本地登录账户。",
+                Foreground = Brushes.Crimson,
+                Margin = new Thickness(4)
+            });
             return;
         }
-        var res = WindowsAccountManager.SetAccountStandardOrAdmin(sel.Sid, makeStandardUser: sel.IsAdmin);
-        MessageBox.Show(res.Message, res.Success ? "操作成功" : "提示", MessageBoxButton.OK, res.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
-        if (res.Success) LoadAll();
+
+        foreach (var acc in _accounts)
+        {
+            var rowBorder = new Border
+            {
+                BorderBrush = new SolidColorBrush(Color.FromRgb(229, 231, 235)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 0, 5),
+                Background = acc.Selected
+                    ? new SolidColorBrush(Color.FromRgb(239, 246, 255))
+                    : new SolidColorBrush(Color.FromRgb(249, 250, 251))
+            };
+
+            var rowDock = new DockPanel { LastChildFill = true };
+
+            var roleBtn = CreateButton(acc.IsAdmin ? "设为标准用户" : "设为管理员", isPrimary: false);
+            roleBtn.Padding = new Thickness(10, 3, 10, 3);
+            roleBtn.FontSize = 12;
+            roleBtn.IsEnabled = !acc.IsCurrentLogin;
+            roleBtn.ToolTip = acc.IsCurrentLogin ? "当前正在使用的管理员账户不可降级" : "切换该账户的 Windows 本地管理员/标准用户权限";
+            var capturedAcc = acc;
+            roleBtn.Click += (_, _) =>
+            {
+                var res = WindowsAccountManager.SetAccountStandardOrAdmin(capturedAcc.Sid, makeStandardUser: capturedAcc.IsAdmin);
+                MessageBox.Show(res.Message, res.Success ? "操作成功" : "提示", MessageBoxButton.OK, res.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                if (res.Success) LoadAll();
+            };
+            DockPanel.SetDock(roleBtn, Dock.Right);
+            rowDock.Children.Add(roleBtn);
+
+            var chk = new CheckBox
+            {
+                IsChecked = acc.Selected,
+                Content = acc.Label,
+                FontWeight = acc.Selected ? FontWeights.SemiBold : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            chk.Checked += (_, _) =>
+            {
+                capturedAcc.Selected = true;
+                chk.FontWeight = FontWeights.SemiBold;
+                rowBorder.Background = new SolidColorBrush(Color.FromRgb(239, 246, 255));
+                UpdateSelectedAccountsSummary();
+            };
+            chk.Unchecked += (_, _) =>
+            {
+                capturedAcc.Selected = false;
+                chk.FontWeight = FontWeights.Normal;
+                rowBorder.Background = new SolidColorBrush(Color.FromRgb(249, 250, 251));
+                UpdateSelectedAccountsSummary();
+            };
+            rowDock.Children.Add(chk);
+
+            rowBorder.Child = rowDock;
+            _accountsStack.Children.Add(rowBorder);
+        }
+    }
+
+    private void UpdateSelectedAccountsSummary()
+    {
+        var chosen = _accounts.Where(a => a.Selected).Select(a => a.DisplayName).ToList();
+        _txtAccountsHeader.Text = chosen.Count > 0
+            ? $"1. 勾选需要守护的 Windows 登录账户（已选 {chosen.Count} 个：{string.Join("、", chosen)}）："
+            : "1. 勾选需要守护的 Windows 登录账户（当前未勾选任何账户）：";
     }
 
     private void OnScanAddApps(object sender, RoutedEventArgs e)
@@ -316,6 +403,31 @@ public sealed class MainWindow : Window
         }
     }
 
+    public PolicyConfig BuildUpdatedPolicy()
+    {
+        var existing = StateStore.LoadPolicy();
+        var selectedUsers = _accounts.Count > 0
+            ? _accounts.Where(a => a.Selected).Select(a => a.Sid).ToList()
+            : existing.TargetUsers;
+
+        return new PolicyConfig
+        {
+            Version = existing.Version + 1,
+            UpdatedAt = DateTimeOffset.UtcNow.ToString("O"),
+            Enabled = _chkEnabled.IsChecked == true,
+            TargetUsers = selectedUsers,
+            Rules = _rules.Select(r => new AppRule
+            {
+                AppName = r.AppName.Trim(),
+                ProcessName = r.ProcessName.Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? r.ProcessName.Trim() : r.ProcessName.Trim() + ".exe",
+                Enabled = r.Enabled,
+                WeekdaySchedule = r.WeekdaySchedule.Trim(),
+                WeekendSchedule = r.WeekendSchedule.Trim(),
+                DailyLimitMinutes = r.DailyLimitMinutes
+            }).ToList()
+        };
+    }
+
     private void OnSaveAndApply(object sender, RoutedEventArgs e)
     {
         _gridRules.CommitEdit(DataGridEditingUnit.Cell, true);
@@ -330,24 +442,17 @@ public sealed class MainWindow : Window
             }
         }
 
-        var existing = StateStore.LoadPolicy();
-        var updatedPolicy = new PolicyConfig
+        if (_chkEnabled.IsChecked == true && _accounts.Count > 0 && _accounts.All(a => !a.Selected))
         {
-            Version = existing.Version + 1,
-            UpdatedAt = DateTimeOffset.UtcNow.ToString("O"),
-            Enabled = _chkEnabled.IsChecked == true,
-            TargetUsers = _accounts.Where(a => a.Selected).Select(a => a.Sid).ToList(),
-            Rules = _rules.Select(r => new AppRule
-            {
-                AppName = r.AppName.Trim(),
-                ProcessName = r.ProcessName.Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? r.ProcessName.Trim() : r.ProcessName.Trim() + ".exe",
-                Enabled = r.Enabled,
-                WeekdaySchedule = r.WeekdaySchedule.Trim(),
-                WeekendSchedule = r.WeekendSchedule.Trim(),
-                DailyLimitMinutes = r.DailyLimitMinutes
-            }).ToList()
-        };
+            var confirm = MessageBox.Show(
+                "当前未勾选任何需要守护的 Windows 登录账户，策略将不会对任何账户生效。\n是否仍要继续保存？",
+                "未勾选受控账户",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
 
+        var updatedPolicy = BuildUpdatedPolicy();
         StateStore.EnsureDirectories();
         StateStore.SavePolicy(updatedPolicy);
         ServiceInstaller.InstallAndStartService(
@@ -356,7 +461,7 @@ public sealed class MainWindow : Window
             webPin: string.IsNullOrWhiteSpace(_txtLocalPin.Password) ? null : _txtLocalPin.Password);
         _txtLocalPin.Clear();
         LoadAll();
-        MessageBox.Show("配置已保存，跨账户后台守护服务已启动并实时生效！", "保存成功", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show($"配置已保存，跨账户后台守护服务已实时生效！\n当前守护账户数：{updatedPolicy.TargetUsers.Count} 个", "保存成功", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private static Border CreateCard() => new()

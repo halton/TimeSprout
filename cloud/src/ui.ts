@@ -190,7 +190,7 @@ export function renderWebConsoleHtml(msaClientId: string, msaTenant: string): st
 
     <div class="tabs">
       <button class="tab active" onclick="switchTab('rules', this)">⏰ 应用允许时段与限额</button>
-      <button class="tab" onclick="switchTab('accounts', this)">👤 受控 Windows 登录账户</button>
+      <button class="tab" id="tabBtnAccounts" onclick="switchTab('accounts', this)">👤 受控 Windows 登录账户</button>
       <button class="tab" onclick="switchTab('live', this)">⚡ 实时运行与远程关闭</button>
       <button class="tab" onclick="switchTab('logs', this)">📋 拦截日志</button>
     </div>
@@ -447,8 +447,13 @@ function renderAll() {
   document.getElementById('rulesContainer').innerHTML = rulesHtml || '<p style="color:var(--muted)">暂无应用规则，请点击上方「+ 从电脑已安装应用添加」。</p>';
 
   // Render Accounts
-  const targetSet = new Set((pol.targetUsers || []).map(s => s.toLowerCase()));
   const accs = st.accounts || [];
+  if ((!pol.targetUsers || pol.targetUsers.length === 0) && accs.length > 0) {
+    pol.targetUsers = accs.filter(a => !a.isAdmin).map(a => a.sid);
+  }
+  const targetSet = new Set((pol.targetUsers || []).map(s => s.toLowerCase()));
+  const tabAccBtn = document.getElementById('tabBtnAccounts');
+  if (tabAccBtn) tabAccBtn.textContent = '👤 受控登录账户 (已选 ' + targetSet.size + ' 个)';
   document.getElementById('accountsContainer').innerHTML = accs.length ? accs.map(a =>
     '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:8px;">' +
       '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600">' +
@@ -480,6 +485,8 @@ function renderAll() {
 
 function syncTargetUsers() {
   deviceData.policy.targetUsers = [...document.querySelectorAll('.accChk:checked')].map(x => x.value);
+  const tabAccBtn = document.getElementById('tabBtnAccounts');
+  if (tabAccBtn) tabAccBtn.textContent = '👤 受控登录账户 (已选 ' + deviceData.policy.targetUsers.length + ' 个)';
   markDirty();
 }
 
@@ -572,6 +579,9 @@ function pickDiscovered(name, exe) {
 
 async function savePolicy() {
   deviceData.policy.enabled = document.getElementById('chkMaster').checked;
+  if (deviceData.policy.enabled && (!deviceData.policy.targetUsers || deviceData.policy.targetUsers.length === 0)) {
+    if (!confirm('当前未勾选任何需要守护的 Windows 登录账户，确定继续保存吗？')) return;
+  }
   const r = await fetch('/api/admin/policy?deviceId=' + encodeURIComponent(currentDeviceId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -19,6 +19,12 @@ public static class WindowsAccountManager
     };
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct USER_INFO_0
+    {
+        public string? usri0_name;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct USER_INFO_23
     {
         public string? usri23_name;
@@ -44,6 +50,13 @@ public static class WindowsAccountManager
         out uint entriesread,
         out uint totalentries,
         ref uint resume_handle);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserGetInfo(
+        string? servername,
+        string username,
+        uint level,
+        out IntPtr bufptr);
 
     [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int NetLocalGroupGetMembers(
@@ -84,27 +97,39 @@ public static class WindowsAccountManager
         try
         {
             uint resume = 0;
-            int status = NetUserEnum(null, 23, FILTER_NORMAL_ACCOUNT, out buf, MAX_PREFERRED_LENGTH, out uint read, out _, ref resume);
+            int status = NetUserEnum(null, 0, FILTER_NORMAL_ACCOUNT, out buf, MAX_PREFERRED_LENGTH, out uint read, out _, ref resume);
             if (status != NERR_Success || buf == IntPtr.Zero) return result;
 
-            int structSize = Marshal.SizeOf<USER_INFO_23>();
+            int itemSize = Marshal.SizeOf<USER_INFO_0>();
             for (int i = 0; i < read; i++)
             {
-                IntPtr itemPtr = IntPtr.Add(buf, i * structSize);
-                var u = Marshal.PtrToStructure<USER_INFO_23>(itemPtr);
-                if (string.IsNullOrWhiteSpace(u.usri23_name)) continue;
-                if ((u.usri23_flags & UF_ACCOUNTDISABLE) != 0) continue;
-                if (SystemBuiltInUsers.Contains(u.usri23_name)) continue;
-                if (u.usri23_user_sid == IntPtr.Zero) continue;
+                var u0 = Marshal.PtrToStructure<USER_INFO_0>(IntPtr.Add(buf, i * itemSize));
+                if (string.IsNullOrWhiteSpace(u0.usri0_name)) continue;
+                if (SystemBuiltInUsers.Contains(u0.usri0_name)) continue;
 
-                string sidVal = new SecurityIdentifier(u.usri23_user_sid).Value;
-                result.Add(new WindowsUserInfo
+                IntPtr infoBuf = IntPtr.Zero;
+                try
                 {
-                    Sid = sidVal,
-                    Name = u.usri23_name,
-                    FullName = u.usri23_full_name ?? "",
-                    IsAdmin = adminSids.Contains(sidVal)
-                });
+                    int infoStatus = NetUserGetInfo(null, u0.usri0_name, 23, out infoBuf);
+                    if (infoStatus != NERR_Success || infoBuf == IntPtr.Zero) continue;
+
+                    var u23 = Marshal.PtrToStructure<USER_INFO_23>(infoBuf);
+                    if ((u23.usri23_flags & UF_ACCOUNTDISABLE) != 0) continue;
+                    if (u23.usri23_user_sid == IntPtr.Zero) continue;
+
+                    string sidVal = new SecurityIdentifier(u23.usri23_user_sid).Value;
+                    result.Add(new WindowsUserInfo
+                    {
+                        Sid = sidVal,
+                        Name = u23.usri23_name ?? u0.usri0_name,
+                        FullName = u23.usri23_full_name ?? "",
+                        IsAdmin = adminSids.Contains(sidVal)
+                    });
+                }
+                finally
+                {
+                    if (infoBuf != IntPtr.Zero) NetApiBufferFree(infoBuf);
+                }
             }
         }
         catch

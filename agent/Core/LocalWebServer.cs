@@ -177,6 +177,20 @@ public sealed class LocalWebServer : IDisposable
                         await WriteJsonAsync(stream, 200, new { ok = true, policy });
                         return;
                     }
+
+                    if (path == "/api/account-role" && method == "POST")
+                    {
+                        var body = DeserializeBody<Dictionary<string, string>>(req.Value.Body);
+                        if (body is null || !body.TryGetValue("userSid", out var sid) || string.IsNullOrWhiteSpace(sid))
+                        {
+                            await WriteJsonAsync(stream, 400, new { ok = false, error = "缺少 userSid" });
+                            return;
+                        }
+                        bool makeStd = !body.TryGetValue("makeStandardUser", out var mStr) || !bool.TryParse(mStr, out bool b) || b;
+                        var res = WindowsAccountManager.SetAccountStandardOrAdmin(sid, makeStd);
+                        await WriteJsonAsync(stream, res.Success ? 200 : 400, new { ok = res.Success, message = res.Message });
+                        return;
+                    }
                 }
 
                 byte[] html = Encoding.UTF8.GetBytes(LocalConsoleHtml);
@@ -333,11 +347,16 @@ public sealed class LocalWebServer : IDisposable
 <title>TimeSprout 本机网页控制台</title>
 <style>
 body{font-family:"Microsoft YaHei UI",system-ui,sans-serif;background:#f3f6fa;margin:0;color:#1f2937}
-.wrap{max-width:980px;margin:24px auto;padding:0 16px}
+.wrap{max-width:1020px;margin:24px auto;padding:0 16px}
 .card{background:#fff;border-radius:10px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:16px}
-button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:13px}
+button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:7px 13px;cursor:pointer;font-size:13px}
 button.sec{background:#eef2ff;color:#1d4ed8}
-input[type=text],input[type=password],input[type=number]{padding:6px 8px;border:1px solid #d1d5db;border-radius:6px}
+button.danger{background:#fef2f2;color:#b91c1c}
+.acc-row{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:6px;background:#f9fafb}
+.acc-row.sel{background:#eff6ff;border-color:#bfdbfe}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;margin-left:8px}
+.b-ok{background:#dcfce7;color:#166534}.b-warn{background:#fef3c7;color:#92400e}
+input[type=text],input[type=password],input[type=number],select{padding:6px 8px;border:1px solid #d1d5db;border-radius:6px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:8px;border-bottom:1px solid #e5e7eb;text-align:left}
 </style>
@@ -347,29 +366,35 @@ th,td{padding:8px;border-bottom:1px solid #e5e7eb;text-align:left}
   <div id="loginBox" class="card" style="max-width:380px;margin:60px auto">
     <h3>🌱 时光芽 TimeSprout 本机控制台登录</h3>
     <p style="font-size:13px;color:#6b7280">请输入本机管理端设置的网页控制 PIN 码（外出远程控制请使用云端 MSA 域名）：</p>
-    <input id="pinInput" type="password" placeholder="输入管理 PIN" style="width:100%;box-sizing:border-box;margin-bottom:12px"/>
+    <input id="pinInput" type="password" placeholder="输入管理 PIN" style="width:100%;box-sizing:border-box;margin-bottom:12px" onkeydown="if(event.key==='Enter')doLogin()"/>
     <button onclick="doLogin()" style="width:100%">登录控制台</button>
     <p id="loginErr" style="color:#dc2626;font-size:13px"></p>
   </div>
   <div id="appBox" style="display:none">
-    <div class="card" style="display:flex;justify-content:space-between;align-items:center">
+    <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
       <div>
         <h3 style="margin:0">🌱 时光芽 TimeSprout 本机控制台</h3>
         <small id="subInfo" style="color:#6b7280"></small>
       </div>
       <div>
-        <label style="margin-right:12px"><input type="checkbox" id="chkEnabled"/> 启用管控总开关</label>
+        <label style="margin-right:12px;font-weight:600"><input type="checkbox" id="chkEnabled"/> 启用管控总开关</label>
         <button onclick="savePolicy()">保存并立即生效</button>
       </div>
     </div>
     <div class="card">
-      <h4 style="margin-top:0">受控 Windows 登录账户</h4>
+      <h4 id="accTitle" style="margin:0 0 10px 0">1. 勾选需要守护的 Windows 登录账户</h4>
       <div id="accountsList"></div>
     </div>
     <div class="card">
-      <h4 style="margin-top:0">应用可用时段与每日配额</h4>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <h4 style="margin:0">2. 应用可用时段与每日配额</h4>
+        <div>
+          <select id="selDiscovered"><option value="">-- 选择本机已安装应用添加 --</option></select>
+          <button class="sec" onclick="addSelectedApp()">+ 添加应用</button>
+        </div>
+      </div>
       <table>
-        <thead><tr><th>启用</th><th>应用</th><th>进程(.exe)</th><th>平日时段</th><th>周末时段</th><th>每日限额(分)</th><th>临时放行</th></tr></thead>
+        <thead><tr><th>启用</th><th>应用</th><th>进程(.exe)</th><th>周一至周五时段</th><th>周六至周日时段</th><th>每日限额(分)</th><th>操作</th></tr></thead>
         <tbody id="rulesBody"></tbody>
       </table>
     </div>
@@ -377,6 +402,7 @@ th,td{padding:8px;border-bottom:1px solid #e5e7eb;text-align:left}
 </div>
 <script>
 let state=null;
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 async function doLogin(){
   const r=await fetch('/api/login',{method:'POST',body:JSON.stringify({pin:document.getElementById('pinInput').value})});
   const j=await r.json();
@@ -391,30 +417,69 @@ async function loadState(){
   document.getElementById('appBox').style.display='block';
   document.getElementById('subInfo').textContent=`主机: ${state.hostname} | 时间: ${state.localTime}`;
   document.getElementById('chkEnabled').checked=state.policy.enabled;
-  const tSet=new Set((state.policy.targetUsers||[]).map(x=>x.toLowerCase()));
-  document.getElementById('accountsList').innerHTML=state.accounts.map(a=>
-    `<label style="margin-right:16px"><input type="checkbox" class="accChk" value="${a.sid}" ${tSet.has(a.sid.toLowerCase())?'checked':''}/> ${a.name} ${a.fullName?'('+a.fullName+')':''} [${a.isAdmin?'管理员':'标准用户'}]</label>`
-  ).join('');
+
+  const savedTargets=state.policy.targetUsers||[];
+  const tSet=new Set(savedTargets.map(x=>x.toLowerCase()));
+  document.getElementById('accountsList').innerHTML=(state.accounts||[]).map((a,idx)=>{
+    const checked = savedTargets.length>0 ? tSet.has(a.sid.toLowerCase()) : (!a.isAdmin);
+    return `<div class="acc-row ${checked?'sel':''}" id="accRow_${idx}">
+      <label style="cursor:pointer;font-weight:${checked?'600':'400'}">
+        <input type="checkbox" class="accChk" value="${esc(a.sid)}" data-label="${esc(a.name)}" ${checked?'checked':''} onchange="onAccToggle(${idx},this.checked)"/>
+        ${esc(a.name)} ${a.fullName?'('+esc(a.fullName)+')':''}
+        <span class="badge ${a.isAdmin?'b-warn':'b-ok'}">${a.isAdmin?'管理员 (建议设为标准用户)':'标准用户 (防绕过已生效)'}</span>
+      </label>
+      <button class="sec" onclick="toggleRole('${esc(a.sid)}',${a.isAdmin})">${a.isAdmin?'设为标准用户':'设为管理员'}</button>
+    </div>`;
+  }).join('') || '<p style="color:#dc2626">未检测到本地用户</p>';
+  updateAccHeader();
+
+  const sel=document.getElementById('selDiscovered');
+  sel.innerHTML='<option value="">-- 选择本机已安装应用添加 --</option>'+(state.discoveredApps||[]).map((a,i)=>`<option value="${i}">${esc(a.name)} (${esc(a.exe)})</option>`).join('');
   renderRules();
+}
+function onAccToggle(idx,checked){
+  const row=document.getElementById('accRow_'+idx);
+  if(row) row.className='acc-row'+(checked?' sel':'');
+  updateAccHeader();
+}
+function updateAccHeader(){
+  const names=[...document.querySelectorAll('.accChk:checked')].map(x=>x.getAttribute('data-label'));
+  document.getElementById('accTitle').textContent=names.length?`1. 勾选需要守护的 Windows 登录账户（已选 ${names.length} 个：${names.join('、')}）`:'1. 勾选需要守护的 Windows 登录账户（当前未勾选）';
+}
+async function toggleRole(sid,currentlyAdmin){
+  const r=await fetch('/api/account-role',{method:'POST',body:JSON.stringify({userSid:sid,makeStandardUser:String(currentlyAdmin)})});
+  const j=await r.json();
+  alert(j.message||j.error);
+  if(j.ok)loadState();
+}
+function addSelectedApp(){
+  const idx=document.getElementById('selDiscovered').value;
+  if(idx==='')return;
+  const app=state.discoveredApps[parseInt(idx)];
+  if(!state.policy.rules.find(r=>r.processName.toLowerCase()===app.exe.toLowerCase())){
+    state.policy.rules.unshift({appName:app.name,processName:app.exe,enabled:true,weekdaySchedule:'18:00-20:30',weekendSchedule:'09:30-11:30, 15:00-20:30',dailyLimitMinutes:0});
+    renderRules();
+  }
 }
 function renderRules(){
   const tb=document.getElementById('rulesBody');
   tb.innerHTML=(state.policy.rules||[]).map((r,i)=>`<tr>
     <td><input type="checkbox" ${r.enabled?'checked':''} onchange="state.policy.rules[${i}].enabled=this.checked"/></td>
-    <td><input type="text" value="${r.appName||''}" onchange="state.policy.rules[${i}].appName=this.value" style="width:110px"/></td>
-    <td><input type="text" value="${r.processName||''}" onchange="state.policy.rules[${i}].processName=this.value" style="width:120px"/></td>
-    <td><input type="text" value="${r.weekdaySchedule||''}" onchange="state.policy.rules[${i}].weekdaySchedule=this.value" style="width:135px"/></td>
-    <td><input type="text" value="${r.weekendSchedule||''}" onchange="state.policy.rules[${i}].weekendSchedule=this.value" style="width:155px"/></td>
+    <td><input type="text" value="${esc(r.appName)}" onchange="state.policy.rules[${i}].appName=this.value" style="width:115px"/></td>
+    <td><input type="text" value="${esc(r.processName)}" onchange="state.policy.rules[${i}].processName=this.value" style="width:125px"/></td>
+    <td><input type="text" value="${esc(r.weekdaySchedule)}" onchange="state.policy.rules[${i}].weekdaySchedule=this.value" style="width:135px"/></td>
+    <td><input type="text" value="${esc(r.weekendSchedule)}" onchange="state.policy.rules[${i}].weekendSchedule=this.value" style="width:155px"/></td>
     <td><input type="number" value="${r.dailyLimitMinutes||0}" onchange="state.policy.rules[${i}].dailyLimitMinutes=parseInt(this.value||'0')" style="width:70px"/></td>
-    <td><button class="sec" onclick="grantBonus('${r.processName}')">+15分钟</button></td>
+    <td><button class="sec" onclick="grantBonus('${esc(r.processName)}')">+15分</button> <button class="danger" onclick="state.policy.rules.splice(${i},1);renderRules()">删</button></td>
   </tr>`).join('');
 }
 async function savePolicy(){
   state.policy.enabled=document.getElementById('chkEnabled').checked;
   state.policy.targetUsers=[...document.querySelectorAll('.accChk:checked')].map(x=>x.value);
+  if(state.policy.enabled && state.policy.targetUsers.length===0 && !confirm('当前未勾选任何受控账户，确定保存吗？')) return;
   const r=await fetch('/api/policy',{method:'POST',body:JSON.stringify(state.policy)});
   const j=await r.json();
-  alert(j.ok?'已保存并立即生效！':('保存失败：'+j.error));
+  alert(j.ok?`已保存并立即生效！（受控账户：${state.policy.targetUsers.length} 个）`:('保存失败：'+j.error));
   if(j.ok)loadState();
 }
 async function grantBonus(proc){

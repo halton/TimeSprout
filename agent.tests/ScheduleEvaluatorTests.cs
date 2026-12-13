@@ -84,4 +84,136 @@ public class ScheduleEvaluatorTests
         var apiResp = await http.GetAsync($"http://127.0.0.1:{web.BoundPort}/api/state");
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, apiResp.StatusCode);
     }
+
+    [Fact]
+    public void WindowsAccountManager_EnumeratesRealMachineUsersWithValidSids()
+    {
+        var users = WindowsAccountManager.GetInteractiveLocalUsers();
+        Assert.NotEmpty(users);
+        Assert.All(users, u =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(u.Name));
+            Assert.StartsWith("S-1-5-21-", u.Sid);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_LoadsAccountsAndPersistsSelectedTargetUsersAcrossReloads()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ts_ui_test_" + Guid.NewGuid().ToString("N"));
+        string origBaseDir = StateStore.BaseDir;
+        Exception? threadEx = null;
+
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                StateStore.BaseDir = tempRoot;
+                StateStore.EnsureDirectories();
+
+                // 1. Open MainWindow with empty initial policy -> must populate real OS accounts
+                var win1 = new TimeSprout.UI.MainWindow();
+                Assert.NotEmpty(win1.AccountItems);
+
+                // Explicitly select the first account and unselect others, add a rule, and save
+                string chosenSid = win1.AccountItems[0].Sid;
+                foreach (var a in win1.AccountItems)
+                {
+                    a.Selected = string.Equals(a.Sid, chosenSid, StringComparison.OrdinalIgnoreCase);
+                }
+
+                var savedPolicy = win1.BuildUpdatedPolicy();
+                Assert.Single(savedPolicy.TargetUsers);
+                Assert.Equal(chosenSid, savedPolicy.TargetUsers[0]);
+                StateStore.SavePolicy(savedPolicy);
+
+                // 2. Open a fresh MainWindow -> must restore the exact selected user SID!
+                var win2 = new TimeSprout.UI.MainWindow();
+                Assert.NotEmpty(win2.AccountItems);
+                var selectedAfterReload = win2.AccountItems.Where(a => a.Selected).Select(a => a.Sid).ToList();
+                Assert.Single(selectedAfterReload);
+                Assert.Equal(chosenSid, selectedAfterReload[0]);
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+            finally
+            {
+                StateStore.BaseDir = origBaseDir;
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        });
+
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+
+        if (threadEx is not null)
+        {
+            throw new Exception("MainWindow STA UI test failed", threadEx);
+        }
+    }
+
+    [Fact]
+    public async Task LocalWebServer_AuthenticatedState_ReturnsAccountsAndPersistsTargetUsers()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ts_web_test_" + Guid.NewGuid().ToString("N"));
+        string origBaseDir = StateStore.BaseDir;
+        try
+        {
+            StateStore.BaseDir = tempRoot;
+            StateStore.EnsureDirectories();
+
+            var settings = new AgentSettings { LocalWebEnabled = true, LocalWebPort = 0 };
+            StateStore.SetPin(settings, "246810");
+            StateStore.SaveAgentSettings(settings);
+
+            var engine = new EnforcerEngine(intervalSeconds: 5, quietMode: true);
+            using var web = new LocalWebServer(engine, () => new List<RunningAppInfo>());
+            web.Start(settings);
+
+            var handler = new System.Net.Http.HttpClientHandler { UseCookies = true };
+            using var http = new System.Net.Http.HttpClient(handler);
+            string baseUrl = $"http://127.0.0.1:{web.BoundPort}";
+
+            // 1. Login with PIN
+            var loginResp = await http.PostAsync($"{baseUrl}/api/login",
+                new System.Net.Http.StringContent("{\"pin\":\"246810\"}", System.Text.Encoding.UTF8, "application/json"));
+            Assert.Equal(System.Net.HttpStatusCode.OK, loginResp.StatusCode);
+
+            // 2. Fetch /api/state -> accounts must be non-empty!
+            var stateJson = await http.GetStringAsync($"{baseUrl}/api/state");
+            using var doc1 = System.Text.Json.JsonDocument.Parse(stateJson);
+            var accountsEl = doc1.RootElement.GetProperty("accounts");
+            Assert.True(accountsEl.GetArrayLength() > 0, "Expected /api/state to return at least 1 Windows user account");
+            string firstSid = accountsEl[0].GetProperty("sid").GetString()!;
+
+            // 3. Save policy with targetUsers = [firstSid]
+            string postBody = System.Text.Json.JsonSerializer.Serialize(new PolicyConfig
+            {
+                Enabled = true,
+                TargetUsers = new List<string> { firstSid },
+                Rules = new List<AppRule>
+                {
+                    new() { AppName = "Edge", ProcessName = "msedge.exe", Enabled = true, WeekdaySchedule = "18:00-20:00", WeekendSchedule = "09:00-20:00" }
+                }
+            }, StateStore.JsonOptions);
+            var saveResp = await http.PostAsync($"{baseUrl}/api/policy",
+                new System.Net.Http.StringContent(postBody, System.Text.Encoding.UTF8, "application/json"));
+            Assert.Equal(System.Net.HttpStatusCode.OK, saveResp.StatusCode);
+
+            // 4. Reload /api/state -> targetUsers must still contain firstSid!
+            var stateJson2 = await http.GetStringAsync($"{baseUrl}/api/state");
+            using var doc2 = System.Text.Json.JsonDocument.Parse(stateJson2);
+            var targetsEl = doc2.RootElement.GetProperty("policy").GetProperty("targetUsers");
+            Assert.Equal(1, targetsEl.GetArrayLength());
+            Assert.Equal(firstSid, targetsEl[0].GetString());
+        }
+        finally
+        {
+            StateStore.BaseDir = origBaseDir;
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
 }

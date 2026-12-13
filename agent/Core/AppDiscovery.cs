@@ -166,11 +166,19 @@ public static partial class AppDiscovery
     {
         if (string.IsNullOrWhiteSpace(exeName)) return true;
         if (ProtectedSystemExecutables.Contains(exeName)) return true;
-        return exeName.Contains("uninst", StringComparison.OrdinalIgnoreCase)
-            || exeName.Contains("卸载", StringComparison.OrdinalIgnoreCase)
-            || exeName.Contains("setup", StringComparison.OrdinalIgnoreCase)
-            || exeName.Contains("installer", StringComparison.OrdinalIgnoreCase)
-            || exeName.Contains("updater", StringComparison.OrdinalIgnoreCase)
-            || exeName.Contains("crashpad", StringComparison.OrdinalIgnoreCase);
+        string lower = exeName.ToLowerInvariant();
+        if (lower is "dotnet.exe" or "createdump.exe" or "git.exe" or "git-bash.exe" or "git-cmd.exe"
+            or "scalar.exe" or "node.exe" or "gh.exe" or "wsl.exe" or "cmd.exe" or "powershell.exe" or "pwsh.exe")
+        {
+            return true;
+        }
+        return lower.Contains("uninst", StringComparison.Ordinal)
+            || lower.Contains("卸载", StringComparison.Ordinal)
+            || lower.Contains("setup", StringComparison.Ordinal)
+            || lower.Contains("installer", StringComparison.Ordinal)
+            || lower.Contains("updater", StringComparison.Ordinal)
+            || lower.Contains("update", StringComparison.Ordinal)
+            || lower.Contains("helper", StringComparison.Ordinal)
+            || lower.Contains("crashpad", StringComparison.Ordinal);
     }
 }
