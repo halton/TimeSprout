@@ -16,3 +16,7 @@ MSA_TENANT = "common"
 # [[kv_namespaces]]
 # binding = "GUARD_KV"
 # id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[[kv_namespaces]]
+binding = "GUARD_KV"
+id = "5350e982cd0b4cae85585c4cbc4adff2"
